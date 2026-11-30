@@ -7,7 +7,7 @@ Every scenario has two variants:
 - **accessible**: a correct implementation. It has zero axe-core violations, including in its dynamic states.
 - **broken**: the same UI with a deliberate, realistic accessibility flaw.
 
-Live site: https://mlorang.github.io/nvda-dynamic-testing-webpage/
+Live site: ud-cisc-375.github.io/nvda-dynamic-testing-webpage/
 
 ## URL contract
 
