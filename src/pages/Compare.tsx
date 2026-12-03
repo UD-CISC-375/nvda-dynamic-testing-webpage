@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { SiteHeader } from '../components/SiteHeader';
 import { REGISTRY, Scenario } from '../scenarios/registry';
 import { CATEGORY_TITLES, Category, Variant, VARIANTS } from '../scenarios/registry.data';
@@ -7,6 +7,38 @@ import { CATEGORY_TITLES, Category, Variant, VARIANTS } from '../scenarios/regis
 interface Selection {
   id: string;
   variant: Variant;
+}
+
+const DEFAULT_A: string = 'disclosure-tabs';
+const DEFAULT_B: string = 'live-toast';
+const SCENARIO_IDS = new Set(REGISTRY.map((scenario) => scenario.id));
+
+function parseVariant(raw: string | null): Variant {
+  return raw === 'broken' ? 'broken' : 'accessible';
+}
+
+function alternateScenarioId(excludeId: string): string {
+  return (
+    [DEFAULT_B, DEFAULT_A].find((id) => id !== excludeId) ??
+    REGISTRY.find((scenario) => scenario.id !== excludeId)!.id
+  );
+}
+
+/** Resolves panel selections from URL params, ensuring panel B never duplicates panel A. */
+function resolveSelections(params: URLSearchParams): { a: Selection; b: Selection } {
+  const rawA = params.get('a');
+  const rawB = params.get('b');
+  const validA = rawA !== null && SCENARIO_IDS.has(rawA) ? rawA : null;
+  const validB = rawB !== null && SCENARIO_IDS.has(rawB) ? rawB : null;
+
+  const idA = validA ?? (validB === DEFAULT_A ? DEFAULT_B : DEFAULT_A);
+  const candidateB = validB ?? DEFAULT_B;
+  const idB = candidateB === idA ? alternateScenarioId(idA) : candidateB;
+
+  return {
+    a: { id: idA, variant: parseVariant(params.get('va')) },
+    b: { id: idB, variant: parseVariant(params.get('vb')) },
+  };
 }
 
 // Scenario IDs were authored for a page containing one widget. Namespace their
@@ -54,11 +86,13 @@ function ComparePanel({
   panel,
   scenario,
   variant,
+  otherScenarioId,
   onChange,
 }: {
   panel: 'a' | 'b';
   scenario: Scenario;
   variant: Variant;
+  otherScenarioId: string;
   onChange: (selection: Selection) => void;
 }) {
   const [reset, setReset] = useState(0);
@@ -81,12 +115,19 @@ function ComparePanel({
         <select
           id={`compare-scenario-${panel}`}
           value={id}
-          onChange={(event) => onChange({ id: event.target.value, variant })}
+          onChange={(event) => {
+            const nextId = event.target.value;
+            if (nextId !== otherScenarioId) {
+              onChange({ id: nextId, variant });
+            }
+          }}
         >
           {(Object.keys(CATEGORY_TITLES) as Category[]).map((category) => (
             <optgroup key={category} label={CATEGORY_TITLES[category]}>
               {REGISTRY.filter((entry) => entry.category === category).map((entry) => (
-                <option key={entry.id} value={entry.id}>{entry.title}</option>
+                <option key={entry.id} value={entry.id} disabled={entry.id === otherScenarioId}>
+                  {entry.title}
+                </option>
               ))}
             </optgroup>
           ))}
@@ -103,7 +144,7 @@ function ComparePanel({
                   checked={variant === option}
                   onChange={() => onChange({ id, variant: option })}
                 />{' '}
-                {option === 'accessible' ? 'Accessible' : 'Broken'}
+                {option === 'accessible' ? 'Working' : 'Broken'}
               </label>
             ))}
           </div>
@@ -142,14 +183,38 @@ function ComparePanel({
 }
 
 export function Compare() {
-  const [a, setA] = useState<Selection>({ id: 'disclosure-tabs', variant: 'accessible' });
-  const [b, setB] = useState<Selection>({ id: 'live-toast', variant: 'accessible' });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { a, b } = resolveSelections(searchParams);
   const scenarioA = REGISTRY.find((scenario) => scenario.id === a.id)!;
   const scenarioB = REGISTRY.find((scenario) => scenario.id === b.id)!;
 
   useEffect(() => {
+    const rawA = searchParams.get('a');
+    const rawB = searchParams.get('b');
+    if (rawA && rawB && rawA === rawB) {
+      const updated = new URLSearchParams(searchParams);
+      updated.set('a', a.id);
+      updated.set('b', b.id);
+      setSearchParams(updated, { replace: true });
+    }
+  }, [searchParams, setSearchParams, a.id, b.id]);
+
+  useEffect(() => {
     document.title = `Compare: ${scenarioA.title} (${a.variant}) vs ${scenarioB.title} (${b.variant}) - NVDA test page`;
   }, [scenarioA.title, a.variant, scenarioB.title, b.variant]);
+
+  const updatePanel = (panel: 'a' | 'b', next: Selection) => {
+    const otherId = panel === 'a' ? b.id : a.id;
+    if (next.id === otherId) return;
+    const nextA = panel === 'a' ? next : a;
+    const nextB = panel === 'b' ? next : b;
+    const updated = new URLSearchParams(searchParams);
+    updated.set('a', nextA.id);
+    updated.set('va', nextA.variant);
+    updated.set('b', nextB.id);
+    updated.set('vb', nextB.variant);
+    setSearchParams(updated, { replace: true });
+  };
 
   return (
     <>
@@ -161,8 +226,20 @@ export function Compare() {
         <h1>Compare two scenarios</h1>
         <p>Choose a scenario and variant in each panel to compare their behaviour and announcements.</p>
         <div className="compare-grid">
-          <ComparePanel panel="a" scenario={scenarioA} variant={a.variant} onChange={setA} />
-          <ComparePanel panel="b" scenario={scenarioB} variant={b.variant} onChange={setB} />
+          <ComparePanel
+            panel="a"
+            scenario={scenarioA}
+            variant={a.variant}
+            otherScenarioId={b.id}
+            onChange={(next) => updatePanel('a', next)}
+          />
+          <ComparePanel
+            panel="b"
+            scenario={scenarioB}
+            variant={b.variant}
+            otherScenarioId={a.id}
+            onChange={(next) => updatePanel('b', next)}
+          />
         </div>
       </main>
     </>
